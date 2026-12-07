@@ -2,8 +2,10 @@ import "server-only";
 import Stripe from "stripe";
 import twilio from "twilio";
 import { generateText, Output } from "ai";
+import { z } from "zod";
 import { intentSchema, INTENT_PROMPT, type Intent } from "./replies";
-import type { Providers } from "./providers";
+import type { Plan, Providers } from "./providers";
+import { planSchema, PLAN_PROMPT, POSTS_PROMPT } from "./writing";
 import { env } from "./env";
 
 let stripeClient: Stripe | null = null;
@@ -59,6 +61,28 @@ export function liveProviders(): Providers {
           }),
           maxOutputTokens: 200,
           abortSignal: AbortSignal.timeout(8000),
+        });
+        return output;
+      },
+    },
+    writer: {
+      async draftPosts(input) {
+        const { output } = await generateText({
+          model: process.env.AI_WRITER_MODEL || "anthropic/claude-sonnet-5.5",
+          output: Output.object({ schema: z.object({ posts: z.array(z.string().max(2200)).min(1).max(3) }) }),
+          system: POSTS_PROMPT,
+          prompt: JSON.stringify(input),
+          abortSignal: AbortSignal.timeout(30_000),
+        });
+        return output.posts;
+      },
+      async plan(input): Promise<Plan> {
+        const { output } = await generateText({
+          model: process.env.AI_WRITER_MODEL || "anthropic/claude-sonnet-5.5",
+          output: Output.object({ schema: planSchema }),
+          system: PLAN_PROMPT,
+          prompt: JSON.stringify(input),
+          abortSignal: AbortSignal.timeout(45_000),
         });
         return output;
       },

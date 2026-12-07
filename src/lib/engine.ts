@@ -3,7 +3,6 @@
 // guarded by the booking's current status, so retries and duplicate webhooks
 // are harmless.
 import { randomBytes } from "node:crypto";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import * as t from "@/db/schema";
 import type { Booking, Customer, Db, Shop } from "@/db/types";
@@ -12,6 +11,8 @@ import { sms, type Ctx } from "./messages";
 import { keyword, decideAction, quickIntent, type Action, type Intent } from "./replies";
 import type { Providers } from "./providers";
 import { normalizePhone } from "./phone";
+import { log, strictSends, textCustomer, textStaffOrOwner } from "./send";
+import { ensureRecurringJobs, remember, runAgentJob, scheduleNoShowFollowup, scheduleRebook } from "./agents";
 
 const MIN = 60_000, HOUR = 3_600_000;
 const ACTIVE: t.BookingStatus[] = ["pending_deposit", "booked", "confirmed"];
@@ -19,10 +20,6 @@ const token = () => randomBytes(18).toString("base64url");
 
 export class BookingError extends Error {
   constructor(public code: "SHOP_NOT_FOUND" | "SERVICE_NOT_FOUND" | "STAFF_NOT_FOUND" | "SLOT_TAKEN" | "OUTSIDE_HOURS" | "TOO_SOON" | "BAD_PHONE" | "CONSENT_REQUIRED", message: string) { super(message); this.name = "BookingError"; }
-}
-
-async function log(db: Db, shopId: string, type: string, bookingId: string | null, data: Record<string, unknown> = {}) {
-  await db.insert(t.events).values({ shopId, bookingId, type, data });
 }
 
 // ---- context helpers --------------------------------------------------------
@@ -41,35 +38,6 @@ type Loaded = NonNullable<Awaited<ReturnType<typeof loadBooking>>>;
 const ctxOf = (l: Loaded, link?: string): Ctx => ({ shop: l.shop.name, timezone: l.shop.timezone, customer: l.customer.name, service: l.service.name, startsAt: l.booking.startsAt, staff: l.staff.name, link });
 const bookLink = (p: Providers, shop: Shop) => `${p.baseUrl}/book/${shop.slug}`;
 const manageLink = (p: Providers, b: Booking) => `${p.baseUrl}/b/${b.manageToken}`;
-
-// Timed jobs run in strict mode so a failed send throws and the job retries.
-// Texts sent while handling a request never undo the change they report:
-// a failure is logged instead.
-const strictSends = new AsyncLocalStorage<boolean>();
-
-async function deliver(db: Db, p: Providers, shop: Shop, to: string, body: string, kind: string, bookingId: string | null, customerId: string | null) {
-  try {
-    const sent = await p.sms.send({ from: shop.smsNumber!, to, body });
-    await db.insert(t.messages).values({ shopId: shop.id, customerId, bookingId, direction: "out", toPhone: to, body, kind, providerId: sent.id });
-    return true;
-  } catch (error) {
-    if (strictSends.getStore()) throw error;
-    await log(db, shop.id, "sms_failed", bookingId, { kind, error: error instanceof Error ? error.name : "error" });
-    return false;
-  }
-}
-
-// Sends only to customers who consented and have not opted out.
-async function textCustomer(db: Db, p: Providers, shop: Shop, customer: Customer, body: string, kind: string, bookingId: string | null, opts: { evenIfOptedOut?: boolean } = {}) {
-  if (!shop.smsNumber) return false;
-  if (!opts.evenIfOptedOut && (customer.optedOutAt || !customer.smsConsentAt)) return false;
-  return deliver(db, p, shop, customer.phone, body, kind, bookingId, customer.id);
-}
-
-async function textStaffOrOwner(db: Db, p: Providers, shop: Shop, to: string | null, body: string, kind: string, bookingId: string | null) {
-  if (!shop.smsNumber || !to) return false;
-  return deliver(db, p, shop, to, body, kind, bookingId, null);
-}
 
 async function slotFree(db: Db, staffId: string, startsAt: Date, endsAt: Date, exceptId?: string) {
   const clash = await db.select({ id: t.bookings.id }).from(t.bookings).where(and(
@@ -215,6 +183,8 @@ export async function markNoShow(db: Db, p: Providers, staffToken: string) {
   if (!booking) return "not_allowed";
   await skipJobs(db, b.id, ["auto_complete", "review"]);
   await log(db, b.shopId, "no_show", b.id);
+  const [shop] = await db.select().from(t.shops).where(eq(t.shops.id, b.shopId));
+  await scheduleNoShowFollowup(db, booking, shop);
   if (b.depositStatus === "paid" || b.depositStatus === "applied") {
     await db.update(t.bookings).set({ depositStatus: "kept" }).where(eq(t.bookings.id, b.id));
     await log(db, b.shopId, "deposit_kept", b.id, { cents: b.depositCents, event: "no_show" });
@@ -337,7 +307,8 @@ export async function handleInbound(db: Db, p: Providers, input: { from: string;
 
   let intent: Intent;
   try { intent = await p.intents.read(input.body, { ...ctx, shop: shop.name }); }
-  catch { intent = quickIntent(input.body) ?? { intent: "question", minutesLate: null, summary: "AI unavailable" }; }
+  catch { intent = quickIntent(input.body) ?? { intent: "question", minutesLate: null, summary: "AI unavailable", remember: null }; }
+  if (intent.remember) await remember(db, shop.id, customer.id, intent.remember, "reply");
   const action: Action = decideAction(intent, ctx);
   await log(db, shop.id, "reply_interpreted", next?.id ?? null, { intent: intent.intent, action: action.type });
 
@@ -376,6 +347,7 @@ export async function handleInbound(db: Db, p: Providers, input: { from: string;
 export async function runDueJobs(db: Db, p: Providers, limit = 50) {
   const now = p.now();
   await expireHolds(db, p, now);
+  await ensureRecurringJobs(db, now);
   // Claim due jobs atomically so overlapping cron runs never double-send.
   const claimed = await db.update(t.jobs).set({ status: "running", lockedUntil: new Date(now.getTime() + 5 * MIN), attempts: sql`${t.jobs.attempts} + 1` })
     .where(inArray(t.jobs.id, db.select({ id: t.jobs.id }).from(t.jobs).where(and(
@@ -411,6 +383,7 @@ async function expireHolds(db: Db, p: Providers, now: Date) {
 
 async function runJob(db: Db, p: Providers, job: typeof t.jobs.$inferSelect): Promise<string> {
   const now = p.now();
+  if (["rebook_nudge", "noshow_followup", "briefing", "marketing_draft"].includes(job.kind)) return runAgentJob(db, p, job);
   if (job.kind === "offer_expire") {
     const [offer] = await db.update(t.offers).set({ status: "expired" }).where(and(eq(t.offers.id, job.offerId!), eq(t.offers.status, "sent"))).returning();
     if (!offer) return "skipped";
@@ -456,6 +429,7 @@ async function runJob(db: Db, p: Providers, job: typeof t.jobs.$inferSelect): Pr
       if (!b) return "skipped";
       await log(db, shop.id, "booking_completed", booking.id);
       await settleDeposit(db, p, { ...l, booking: b }, "completed");
+      await scheduleRebook(db, b, shop);
       return "completed";
     }
     case "review":

@@ -29,6 +29,15 @@ export const shops = pgTable("shops", {
   openHour: integer("open_hour").notNull().default(10),
   closeHour: integer("close_hour").notNull().default(19),
   baselineNoShowsPerMonth: integer("baseline_no_shows_per_month"),
+  // Operations agent: morning briefing to the owner at this local hour (null = off).
+  briefingHour: integer("briefing_hour").default(8),
+  // Rebook nudges: used until a client has two visits to learn their rhythm.
+  rebookEnabled: boolean("rebook_enabled").notNull().default(true),
+  rebookDefaultDays: integer("rebook_default_days").notNull().default(28),
+  // Marketing agent
+  marketingEnabled: boolean("marketing_enabled").notNull().default(true),
+  brandVoice: text("brand_voice"),
+  instagramHandle: text("instagram_handle"),
   createdAt: created(),
 });
 
@@ -109,7 +118,8 @@ export const offers = pgTable("offers", {
   createdAt: created(),
 }, t => [uniqueIndex("offers_freed_waitlist").on(t.freedBookingId, t.waitlistId)]);
 
-export type JobKind = "confirm" | "reminder" | "confirm_deadline" | "release" | "noshow_check" | "auto_complete" | "review" | "offer_expire";
+export type JobKind = "confirm" | "reminder" | "confirm_deadline" | "release" | "noshow_check" | "auto_complete" | "review" | "offer_expire"
+  | "rebook_nudge" | "noshow_followup" | "briefing" | "marketing_draft";
 
 export const jobs = pgTable("jobs", {
   id: id(),
@@ -122,8 +132,11 @@ export const jobs = pgTable("jobs", {
   attempts: integer("attempts").notNull().default(0),
   lockedUntil: timestamp("locked_until", { withTimezone: true }),
   lastError: text("last_error"),
+  customerId: uuid("customer_id").references(() => customers.id, { onDelete: "cascade" }),
+  // Recurring and per-client jobs are deduplicated by key (e.g. briefing:<shop>:<date>).
+  dedupeKey: text("dedupe_key"),
   createdAt: created(),
-}, t => [index("jobs_due").on(t.status, t.runAt), uniqueIndex("jobs_booking_kind").on(t.bookingId, t.kind), uniqueIndex("jobs_offer_kind").on(t.offerId, t.kind)]);
+}, t => [index("jobs_due").on(t.status, t.runAt), uniqueIndex("jobs_booking_kind").on(t.bookingId, t.kind), uniqueIndex("jobs_offer_kind").on(t.offerId, t.kind), uniqueIndex("jobs_dedupe").on(t.dedupeKey)]);
 
 export const messages = pgTable("messages", {
   id: id(),
@@ -152,5 +165,46 @@ export const events = pgTable("events", {
 export const processedWebhooks = pgTable("processed_webhooks", {
   id: text("id").primaryKey(),
   provider: text("provider").notNull(),
+  createdAt: created(),
+});
+
+// Shared memory: what the shop knows about a client (or about itself, when
+// customer_id is null). Every agent reads it; replies, visits and the owner
+// write to it.
+export const memories = pgTable("memories", {
+  id: id(),
+  shopId: shopRef(),
+  customerId: uuid("customer_id").references(() => customers.id, { onDelete: "cascade" }),
+  text: text("text").notNull(),
+  source: text("source").$type<"reply" | "owner" | "visit" | "system">().notNull(),
+  createdAt: created(),
+}, t => [index("memories_shop_customer").on(t.shopId, t.customerId)]);
+
+export type Memory = typeof memories.$inferSelect;
+
+// Marketing agent drafts; nothing is published without the owner's approval.
+export const posts = pgTable("posts", {
+  id: id(),
+  shopId: shopRef(),
+  body: text("body").notNull(),
+  status: text("status").$type<"draft" | "approved" | "dismissed">().notNull().default("draft"),
+  batch: text("batch").notNull(), // e.g. 2026-W50
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  createdAt: created(),
+}, t => [index("posts_shop_status").on(t.shopId, t.status)]);
+
+// Sales funnel: questionnaire answers and the generated plan.
+export const leads = pgTable("leads", {
+  id: id(),
+  token: text("token").notNull().unique(),
+  businessName: text("business_name").notNull(),
+  businessType: text("business_type").notNull(),
+  contactName: text("contact_name").notNull(),
+  email: text("email").notNull(),
+  phone: text("phone"),
+  answers: jsonb("answers").$type<Record<string, unknown>>().notNull(),
+  plan: jsonb("plan").$type<Record<string, unknown>>(),
+  planSource: text("plan_source").$type<"ai" | "template">(),
+  contactConsent: boolean("contact_consent").notNull().default(false),
   createdAt: created(),
 });

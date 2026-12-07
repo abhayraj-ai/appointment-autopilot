@@ -1,12 +1,29 @@
 # Appointment Autopilot
 
-Cuts no-shows for appointment businesses (barbers, tattoo shops, law offices, property managers) by text message:
+A done-for-you front desk for appointment businesses (barbers, tattoo shops, clinics, law offices, property managers), sold monthly. Three agents share one memory of each client:
+
+**Scheduling agent**
 
 - **Confirm**: a text 24 hours before ("Reply YES to confirm, R to reschedule, C to cancel") and a reminder 2 hours before.
 - **Refill ghosted slots**: no reply by the deadline → one last-chance text → the slot is released and offered to the waitlist, one person at a time; the first YES takes it.
 - **Deposits**: Stripe Checkout on the shop's own Stripe account (Connect). Early cancel → refunded; late cancel or no-show → kept; completed → applied to the bill.
 - **Reviews**: a thank-you with the Google review link after every completed visit. Every customer is asked (Google prohibits review gating).
-- **Outcome dashboard**: no-shows this month against the shop's old average, slots refilled, deposits kept, and an estimate of money recovered.
+- **Rebook nudges**: "ready for your next cut?" at each client's own usual interval (median gap between visits; shop default until there are two).
+
+**Operations agent**
+- **Morning briefing** to the owner: today's bookings, who hasn't confirmed, client notes, yesterday's no-shows, waitlist size.
+- **No-show follow-up** the next day, offering to rebook.
+- **Client list** with visits, no-shows and notes in the dashboard.
+
+**Marketing agent**
+- **Weekly post drafts** (Mondays) from the shop's services, open slots and notes; the owner edits and approves; nothing is posted automatically.
+- **Review requests** (above).
+
+**Shared memory**: lasting preferences customers mention in replies ("prefer Sam") and owner notes are stored per client and used by the briefing, rebook texts and post drafts.
+
+**Sales funnel**: an outcome-led landing page, a 5-minute questionnaire at `/start`, and an instant personalized plan at `/plan/<token>` (AI-written; falls back to a template plan if the AI is unavailable). Installers see requests at `/dashboard/leads`.
+
+**Outcome dashboard**: no-shows this month against the shop's old average, slots refilled, deposits kept, and an estimate of money recovered.
 
 The owner doesn't touch any of it. The barber gets one text per appointment with a one-tap "they didn't show" link.
 
@@ -35,7 +52,7 @@ cp .env.example .env.local          # fill in what you have; missing keys disabl
 npm run db:migrate                  # needs DATABASE_URL
 npm run shop:create -- examples/shop.example.json
 npm run dev                         # http://localhost:3000/book/demo-barbers
-npm test                            # 18 tests, in-memory Postgres (PGlite), no keys needed
+npm test                            # 25 tests, in-memory Postgres (PGlite), no keys needed
 ```
 
 ## Installing for a new client (about 30 minutes)
@@ -54,4 +71,4 @@ npm test                            # 18 tests, in-memory Postgres (PGlite), no 
 
 ## Not built yet
 
-Square / Booksy / Calendly sync · rescheduling in one step (today: cancel + rebook link) · owner settings page (settings are set by the installer script) · billing for the monthly fee · US texting registration (10DLC).
+Prices in `src/lib/pricing.ts` (shown as "Price on your plan" until set) · Square / Booksy / Calendly sync · direct Instagram posting (needs Meta app review) · rescheduling in one step (today: cancel + rebook link) · owner settings page (settings are set by the installer script) · billing for the monthly fee · US texting registration (10DLC).

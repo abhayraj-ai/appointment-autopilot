@@ -69,12 +69,12 @@ describe("replies", () => {
 
   it("the AI only suggests; impossible actions go to the owner", () => {
     const noBooking = { hasUpcomingBooking: false, bookingStatus: null, hasOpenOffer: false };
-    expect(decideAction({ intent: "cancel", minutesLate: null, summary: "" }, noBooking)).toEqual({ type: "forward" });
-    expect(decideAction({ intent: "confirm", minutesLate: null, summary: "" }, { ...noBooking, hasOpenOffer: true })).toEqual({ type: "accept_offer" });
+    expect(decideAction({ intent: "cancel", minutesLate: null}, noBooking)).toEqual({ type: "forward" });
+    expect(decideAction({ intent: "confirm", minutesLate: null}, { ...noBooking, hasOpenOffer: true })).toEqual({ type: "accept_offer" });
     const booked = { hasUpcomingBooking: true, bookingStatus: "booked", hasOpenOffer: false };
-    expect(decideAction({ intent: "running_late", minutesLate: 10, summary: "" }, booked)).toEqual({ type: "late", minutes: 10 });
-    expect(decideAction({ intent: "accept_offer", minutesLate: null, summary: "" }, booked)).toEqual({ type: "confirm" });
-    expect(decideAction({ intent: "question", minutesLate: null, summary: "" }, booked)).toEqual({ type: "forward" });
+    expect(decideAction({ intent: "running_late", minutesLate: 10}, booked)).toEqual({ type: "late", minutes: 10 });
+    expect(decideAction({ intent: "accept_offer", minutesLate: null}, booked)).toEqual({ type: "confirm" });
+    expect(decideAction({ intent: "question", minutesLate: null}, booked)).toEqual({ type: "forward" });
     expect(quickIntent("Yes!")?.intent).toBe("confirm");
   });
 

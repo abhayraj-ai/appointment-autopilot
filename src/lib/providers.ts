@@ -19,10 +19,28 @@ export interface IntentReader {
   read(text: string, ctx: ReplyContext & { shop: string }): Promise<Intent>;
 }
 
+export type PostDraftInput = { shop: string; services: string[]; voice: string | null; facts: string[]; openSlotsThisWeek: number; bookingLink: string };
+
+export type PlanInput = { businessName: string; businessType: string; answers: Record<string, unknown> };
+export type Plan = {
+  headline: string;
+  summary: string;
+  agents: { name: string; does: string[]; outcome: string }[];
+  roadmap: { month3: string; month6: string; month9: string };
+  firstWeek: string[];
+};
+
+// AI writing for the marketing agent and the free plan.
+export interface Writer {
+  draftPosts(input: PostDraftInput): Promise<string[]>;
+  plan(input: PlanInput): Promise<Plan>;
+}
+
 export type Providers = {
   sms: SmsSender;
   payments: Payments;
   intents: IntentReader;
+  writer: Writer;
   baseUrl: string; // public URL of the app, for links in texts
   now: () => Date;
 };
