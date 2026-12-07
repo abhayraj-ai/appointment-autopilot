@@ -1,0 +1,25 @@
+{
+  "shop": {
+    "slug": "demo-barbers",
+    "name": "Demo Barbers",
+    "timezone": "America/Toronto",
+    "ownerUserId": null,
+    "ownerPhone": "+14165550101",
+    "smsNumber": "+14165550100",
+    "depositCents": 1500,
+    "refundWindowHours": 24,
+    "reviewUrl": "https://g.page/r/YOUR-PLACE-ID/review",
+    "openHour": 10,
+    "closeHour": 19,
+    "baselineNoShowsPerMonth": 11
+  },
+  "services": [
+    { "name": "Haircut", "durationMinutes": 45, "priceCents": 4000 },
+    { "name": "Beard trim", "durationMinutes": 20, "priceCents": 2000 },
+    { "name": "Cut + beard", "durationMinutes": 60, "priceCents": 5500 }
+  ],
+  "staff": [
+    { "name": "Sam", "phone": "+14165550102" },
+    { "name": "Jordan", "phone": null }
+  ]
+}
